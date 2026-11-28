@@ -15,12 +15,19 @@ on:
       - '.github/workflows/ios-build.yml'
   workflow_dispatch:
 
+# Repo default workflow permissions are read-only (verified 2026-11-28);
+# the commit-back step needs write.
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     runs-on: macos-15
     steps:
       - name: Check out this repo
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check out IL2CPPModLoader source
         uses: actions/checkout@v4
@@ -73,6 +80,12 @@ jobs:
           find out -maxdepth 2 | sort > out/contents.txt
           (cd out && zip -qr ../il2cppmodloader-ios-build1.zip .)
           ls -lh il2cppmodloader-ios-build1.zip
+
+      - name: Upload artifacts (backup retrieval path)
+        uses: actions/upload-artifact@v4
+        with:
+          name: il2cppmodloader-ios-build
+          path: il2cppmodloader-ios-build1.zip
 
       - name: Commit artifacts back to this branch
         run: |
