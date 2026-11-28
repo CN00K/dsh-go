@@ -1,0 +1,86 @@
+name: Build IL2CPPModLoader iOS
+
+# Builds the IL2CPPModLoader iOS framework + managed assemblies for the
+# WorldBox iOS mod PoC. Source is checked out from the author's repo
+# (MelvinShwuaner/IL2CPPModLoader); this repo only hosts the workflow.
+# Artifacts are committed back to this branch under worldbox-modloader-build/.
+# NOTE: WorldBoxCompatibilityModule is NOT built here — it references the
+# game's interop assemblies (IOSModLoader/mobile-assembly-dependencies),
+# which are generated later from the dumped 0.51.4 game.
+
+on:
+  push:
+    branches: [worldbox-modloader]
+    paths:
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v4
+
+      - name: Check out IL2CPPModLoader source
+        uses: actions/checkout@v4
+        with:
+          repository: MelvinShwuaner/IL2CPPModLoader
+          ref: main
+          path: IL2CPPModLoader
+
+      - name: Tool versions
+        run: |
+          xcodebuild -version
+          cmake --version | head -1
+          dotnet --version || true
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build managed assemblies (EntryPoint + ModLoader)
+        working-directory: IL2CPPModLoader
+        run: |
+          dotnet build Managed/EntryPoint/EntryPoint.csproj -c Release -p:RuntimeIdentifier=ios-arm64
+          dotnet build Managed/ModLoader/ModLoader.csproj -c Release -p:RuntimeIdentifier=ios-arm64
+
+      - name: Build DotNetPlugin iOS framework
+        working-directory: IL2CPPModLoader/Native/libDotNetPlugin
+        run: |
+          cmake -G Xcode -B build-ios -S . \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build-ios --config Release
+
+      - name: Package artifacts
+        run: |
+          set -e
+          mkdir -p out
+          FW=$(find IL2CPPModLoader/Native/libDotNetPlugin/build-ios -name "DotNetPlugin.framework" -type d | head -1)
+          test -n "$FW"
+          cp -R "$FW" out/
+          EP=$(find IL2CPPModLoader/Managed/EntryPoint/bin/Release -name "EntryPoint.dll" | head -1)
+          ML=$(find IL2CPPModLoader/Managed/ModLoader/bin/Release -name "ModLoader.dll" | head -1)
+          test -n "$EP" && test -n "$ML"
+          cp "$EP" out/
+          cp "$ML" out/
+          cp IL2CPPModLoader/Managed/Dependencies/*.dll out/
+          cp -R IL2CPPModLoader/Native/libDotNetPlugin/lib/ios-arm64/dotnet out/dotnet-ios-arm64
+          find out -maxdepth 2 | sort > out/contents.txt
+          (cd out && zip -qr ../il2cppmodloader-ios-build1.zip .)
+          ls -lh il2cppmodloader-ios-build1.zip
+
+      - name: Commit artifacts back to this branch
+        run: |
+          mkdir -p worldbox-modloader-build
+          mv il2cppmodloader-ios-build1.zip worldbox-modloader-build/
+          echo "build 1 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - run $GITHUB_RUN_ID" > worldbox-modloader-build/BUILD_INFO.txt
+          git config user.name "muse-build"
+          git config user.email "muse-build@local"
+          git add worldbox-modloader-build/
+          git commit -m "IL2CPPModLoader iOS build 1 (run $GITHUB_RUN_ID)" || echo "nothing to commit"
+          git push
